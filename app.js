@@ -205,17 +205,26 @@ function composeSentence(sel) {
 
   const subjectText = subject ? subject.text : '我';
 
-  // 只选了名词（食物/物品）或地点、没有动词/形容词时，句子缺谓语会不通顺
-  // （比如"我苹果""我医院"），这里按词性补上一个默认动词。
-  // 地点始终缺"去"（哪怕已选了"要"这样的需求词，"我要医院"也不通顺）；
-  // 名词只有在没选"要"时才需要补，因为"要"本身已经是动词了（"我要苹果"已经通顺）。
-  let impliedVerbText = '';
-  if (!verbs.length && !adjs.length) {
-    if (place) {
-      impliedVerbText = '去';
-    } else if (nouns.length && modalText !== '要') {
-      impliedVerbText = '要';
-    }
+  // 有些动词不带宾语（"睡觉""上厕所"这类），选了这些动词时名词不能硬接在
+  // 后面当宾语，否则会出现"我想睡觉牛奶"这种错误搭配。
+  const INTRANSITIVE_VERBS = new Set(['睡觉', '走', '休息', '上厕所', '出去', '回家', '洗澡', '穿衣服', '帮忙']);
+  const hasTransitiveVerb = verbs.some(v => !INTRANSITIVE_VERBS.has(v.text));
+
+  // 判断这句话的主谓语"占位"给谁：有动词时动词优先（及物动词才能带名词宾语，
+  // 地点不会硬接在任意动词后面，比如不能是"我想吃医院"）；没有动词时，
+  // 形容词（感受）> 名词 > 地点 依次抢占主句，避免"我牛奶医院"这种名词和
+  // 地点硬拼在一起的说法，多出来的内容各自补一个动词单独成句。
+  let mainConsumesNoun = false;
+  let mainConsumesPlace = false;
+  let mainConsumesAdj = false;
+  if (verbs.length) {
+    mainConsumesNoun = hasTransitiveVerb && nouns.length > 0;
+  } else if (adjs.length) {
+    mainConsumesAdj = true;
+  } else if (nouns.length) {
+    mainConsumesNoun = true;
+  } else if (place) {
+    mainConsumesPlace = true;
   }
 
   const parts = [];
@@ -223,24 +232,47 @@ function composeSentence(sel) {
   parts.push(subjectText);
   if (negation) parts.push('不');
 
-  // 主语是"我"、没有明确说"想/要"，但选了动作词（含补上的"去"）时，默认补上"想"，让表达更像请求
-  if (!modalText && !negation && (verbs.length || impliedVerbText === '去') && subjectText === '我') {
+  // 主语是"我"、没有明确说"想/要"，但选了动词或要去某个地点时，默认补上"想"，让表达更像请求
+  const mainHasAction = verbs.length > 0 || mainConsumesPlace;
+  if (!modalText && !negation && mainHasAction && subjectText === '我') {
     modalText = '想';
   }
   if (modalText) parts.push(modalText);
 
+  // 主句里没有动词、但要接名词/地点时，补上"要"（名词）或"去"（地点）
+  let impliedVerbText = '';
+  if (!verbs.length) {
+    if (mainConsumesPlace) {
+      impliedVerbText = '去';
+    } else if (mainConsumesNoun && modalText !== '要') {
+      impliedVerbText = '要';
+    }
+  }
+
   verbs.forEach(v => parts.push(v.text));
   if (impliedVerbText) parts.push(impliedVerbText);
 
-  if (adjs.length) {
+  if (mainConsumesAdj) {
     adjs.forEach((a, i) => {
-      if (!verbs.length && !negation && i === 0) parts.push('很');
+      if (!negation && i === 0) parts.push('很');
       parts.push(a.text);
     });
   }
+  if (mainConsumesNoun) nouns.forEach(n => parts.push(n.text));
+  if (mainConsumesPlace) parts.push(place.text);
 
-  nouns.forEach(n => parts.push(n.text));
-  if (place) parts.push(place.text);
+  // 没能挂进主句的内容（不及物动词后面的名词、和名词冲突的地点等），
+  // 各自补一个动词，用"，"隔开单独成句，而不是硬凑成一句话
+  const extraClauses = [];
+  if (nouns.length && !mainConsumesNoun) {
+    extraClauses.push((subjectText === '我' ? '还要' : '要') + nouns.map(n => n.text).join(''));
+  }
+  if (place && !mainConsumesPlace) {
+    extraClauses.push((subjectText === '我' ? '还想去' : '去') + place.text);
+  }
+  if (adjs.length && !mainConsumesAdj) {
+    extraClauses.push((subjectText === '我' ? '还很' : '很') + adjs.map(a => a.text).join(''));
+  }
 
   let trailingQuestionMark = false;
   let hasWhQuestion = false;
@@ -253,12 +285,12 @@ function composeSentence(sel) {
     }
   });
 
-  if (standalones.length) {
-    parts.unshift(standalones.map(s => s.text).join('，') + '，');
-  }
-
-  let sentence = parts.join('');
+  let sentence = parts.join('') + extraClauses.map(c => '，' + c).join('');
   if (trailingQuestionMark) sentence += '吗';
+
+  if (standalones.length) {
+    sentence = standalones.map(s => s.text).join('，') + '，' + sentence;
+  }
 
   if (hasWhQuestion || trailingQuestionMark) {
     sentence += '？';
