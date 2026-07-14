@@ -333,6 +333,13 @@ body {
   color: var(--muted);
 }
 
+.hint-text {
+  margin: -8px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .modal input[type="text"],
 .modal select {
   font-size: 16px;
