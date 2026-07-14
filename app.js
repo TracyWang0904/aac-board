@@ -205,18 +205,32 @@ function composeSentence(sel) {
 
   const subjectText = subject ? subject.text : '我';
 
+  // 只选了名词（食物/物品）或地点、没有动词/形容词时，句子缺谓语会不通顺
+  // （比如"我苹果""我医院"），这里按词性补上一个默认动词。
+  // 地点始终缺"去"（哪怕已选了"要"这样的需求词，"我要医院"也不通顺）；
+  // 名词只有在没选"要"时才需要补，因为"要"本身已经是动词了（"我要苹果"已经通顺）。
+  let impliedVerbText = '';
+  if (!verbs.length && !adjs.length) {
+    if (place) {
+      impliedVerbText = '去';
+    } else if (nouns.length && modalText !== '要') {
+      impliedVerbText = '要';
+    }
+  }
+
   const parts = [];
   if (time) parts.push(time.text);
   parts.push(subjectText);
   if (negation) parts.push('不');
 
-  // 主语是"我"、没有明确说"想/要"，但选了动作词时，默认补上"想"，让表达更像请求
-  if (!modalText && !negation && verbs.length && subjectText === '我') {
+  // 主语是"我"、没有明确说"想/要"，但选了动作词（含补上的"去"）时，默认补上"想"，让表达更像请求
+  if (!modalText && !negation && (verbs.length || impliedVerbText === '去') && subjectText === '我') {
     modalText = '想';
   }
   if (modalText) parts.push(modalText);
 
   verbs.forEach(v => parts.push(v.text));
+  if (impliedVerbText) parts.push(impliedVerbText);
 
   if (adjs.length) {
     adjs.forEach((a, i) => {
