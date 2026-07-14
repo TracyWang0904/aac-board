@@ -24,7 +24,14 @@ python3 -m http.server 4175
 
 ## 可选：本地 F5-TTS 语音服务
 
-"点词卡的即时反馈"一直用浏览器自带语音（毫秒级响应）。如果想让**朗读整句**用更自然的声音，可以在本机另外跑一个 F5-TTS 服务：
+"点词卡的即时反馈"一直用浏览器自带语音（毫秒级响应）。如果想让**朗读整句**用更自然的声音，每个人可以在自己电脑上另外跑一个 F5-TTS 服务——完全免费，但需要在自己电脑上装一次（仅支持 macOS）：
+
+1. 打开 `tts-server` 文件夹
+2. 双击 **`setup.command`**，跟着终端里的提示走完安装（只需要做一次，需要几分钟，会自动装 Python 依赖和 ffmpeg）
+3. 双击 **`start.command`** 启动语音服务，看到 "Application startup complete" 就说明成功了（第一次启动会自动下载约 1.3GB 的语音模型，也要等几分钟；这个窗口要一直开着，关掉窗口服务就停了）
+4. 回到 AAC 沟通板网页，「设置 → 朗读整句音色」里就能选到 F5-TTS 的音色了
+
+也可以不用双击脚本，手动跑命令行：
 
 ```bash
 cd tts-server
@@ -36,9 +43,7 @@ brew install ffmpeg               # torchcodec 解码参考音频需要
 uvicorn server:app --host 127.0.0.1 --port 8765
 ```
 
-首次启动会从 Hugging Face 自动下载模型权重（约 1.3GB），之后启动就是秒开。
-
-在 App 的「设置 → 朗读整句音色」里选一个 F5-TTS 音色即可；每句大约要等 5-10 秒生成（Apple M2 8GB 实测），生成失败或服务没开时会自动退回浏览器语音，不影响正常使用。
+每句大约要等 5-10 秒生成（Apple M2 8GB 实测），生成失败或服务没开时会自动退回浏览器语音，不影响正常使用。
 
 四个预置音色（`tts-server/voices/`）是用 macOS 自带的 `say` 命令生成的参考音频，作为 F5-TTS 声音克隆的音色样本，可以自行替换成其他参考音频 + 文字来加音色。
 
@@ -49,6 +54,8 @@ index.html       页面结构
 style.css        样式（含浅色/深色/高对比度主题）
 app.js           词库数据、语法组句引擎、语音朗读、交互逻辑
 tts-server/      可选的本地 F5-TTS 语音服务
+  setup.command  双击安装（仅需一次）
+  start.command  双击启动服务
   server.py      FastAPI 服务，提供 /voices 和 /tts 接口
   voices/        各音色的参考音频 + 文字
 ```

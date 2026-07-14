@@ -700,7 +700,7 @@ async function renderSentenceVoiceOptions() {
 
   const voices = await fetchF5Voices();
   if (!voices) {
-    f5StatusText.textContent = '未连接到本地 F5-TTS 服务（需要在本机运行 tts-server，见 README），当前只能用浏览器语音';
+    f5StatusText.textContent = '未连接到本地 F5-TTS 服务（在 tts-server 文件夹双击 start.command 启动），当前只能用浏览器语音';
     sentenceVoiceSelect.value = 'browser';
     return;
   }
