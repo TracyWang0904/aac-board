@@ -146,7 +146,7 @@ function defaultState() {
   return {
     words,
     categories,
-    settings: { rate: 0.9, pitch: 1, voiceURI: '', fontSize: 'medium', contrast: 'normal' },
+    settings: { rate: 0.9, pitch: 1, voiceURI: '', fontSize: 'medium', contrast: 'normal', sentenceEngine: 'browser', f5VoiceId: 'tingting' },
   };
 }
 
@@ -326,6 +326,82 @@ function speak(text) {
     if (v) utter.voice = v;
   }
   window.speechSynthesis.speak(utter);
+}
+
+// ===================== F5-TTS（朗读整句时可选的高音质本地语音） =====================
+// 需要在本机另外运行 tts-server（见 README），点词卡的即时反馈不受影响，
+// 一直用上面的浏览器自带语音；只有"朗读整句"按钮会在设置里选用 F5-TTS 时才走这里。
+// 每句话要等几秒，所以绝不能用在点词卡的即时反馈上。
+const F5_SERVER_URL = 'http://127.0.0.1:8765';
+const F5_FALLBACK_VOICES = [
+  { id: 'tingting', label: '婷婷（标准女声）' },
+  { id: 'reed', label: '标准男声' },
+  { id: 'grandma', label: '奶奶音' },
+  { id: 'grandpa', label: '爷爷音' },
+];
+
+async function fetchF5Voices() {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2000);
+    const res = await fetch(`${F5_SERVER_URL}/voices`, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function fetchF5Audio(text, voice) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(`${F5_SERVER_URL}/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`TTS server responded ${res.status}`);
+    return await res.blob();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function playAudioBlob(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onended = () => { URL.revokeObjectURL(url); resolve(); };
+    audio.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+    audio.play().catch(reject);
+  });
+}
+
+// 朗读整句：按设置选用 F5-TTS 或浏览器语音；F5-TTS 生成失败/超时/服务没开，
+// 自动退回浏览器语音，保证沟通板任何时候都能发出声音
+async function speakSentence(text) {
+  if (!text) return;
+  if (state.settings.sentenceEngine !== 'f5') {
+    speak(text);
+    return;
+  }
+  const btn = document.getElementById('speakBtn');
+  const originalLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '🎙️ 生成中…';
+  try {
+    const blob = await fetchF5Audio(text, state.settings.f5VoiceId || 'tingting');
+    await playAudioBlob(blob);
+  } catch (e) {
+    console.warn('F5-TTS 合成失败，已回退到浏览器语音', e);
+    speak(text);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalLabel;
+  }
 }
 
 // ===================== 渲染 =====================
@@ -593,6 +669,8 @@ const pitchInput = document.getElementById('pitchInput');
 const rateValueEl = document.getElementById('rateValue');
 const pitchValueEl = document.getElementById('pitchValue');
 const voiceSelect = document.getElementById('voiceSelect');
+const sentenceVoiceSelect = document.getElementById('sentenceVoiceSelect');
+const f5StatusText = document.getElementById('f5StatusText');
 const fontSizeSelect = document.getElementById('fontSizeSelect');
 const highContrastInput = document.getElementById('highContrastInput');
 
@@ -611,6 +689,32 @@ function renderVoiceOptions() {
   voiceSelect.value = state.settings.voiceURI || '';
 }
 
+function currentSentenceVoiceValue() {
+  return state.settings.sentenceEngine === 'f5' ? `f5:${state.settings.f5VoiceId || 'tingting'}` : 'browser';
+}
+
+async function renderSentenceVoiceOptions() {
+  const previousValue = currentSentenceVoiceValue();
+  sentenceVoiceSelect.innerHTML = '<option value="browser">浏览器自带（秒出）</option>';
+  f5StatusText.textContent = '正在连接本地 F5-TTS 服务…';
+
+  const voices = await fetchF5Voices();
+  if (!voices) {
+    f5StatusText.textContent = '未连接到本地 F5-TTS 服务（需要在本机运行 tts-server，见 README），当前只能用浏览器语音';
+    sentenceVoiceSelect.value = 'browser';
+    return;
+  }
+  voices.forEach(v => {
+    const opt = document.createElement('option');
+    opt.value = `f5:${v.id}`;
+    opt.textContent = `F5-TTS · ${v.label}`;
+    sentenceVoiceSelect.appendChild(opt);
+  });
+  f5StatusText.textContent = `已连接本地 F5-TTS 服务，${voices.length} 个音色可选（生成需要几秒）`;
+  const stillValid = [...sentenceVoiceSelect.options].some(o => o.value === previousValue);
+  sentenceVoiceSelect.value = stillValid ? previousValue : 'browser';
+}
+
 document.getElementById('settingsBtn').addEventListener('click', () => {
   rateInput.value = state.settings.rate;
   pitchInput.value = state.settings.pitch;
@@ -619,6 +723,7 @@ document.getElementById('settingsBtn').addEventListener('click', () => {
   fontSizeSelect.value = state.settings.fontSize;
   highContrastInput.checked = state.settings.contrast === 'high';
   renderVoiceOptions();
+  renderSentenceVoiceOptions();
   settingsDialog.showModal();
 });
 
@@ -629,6 +734,12 @@ settingsForm.addEventListener('submit', () => {
   state.settings.rate = parseFloat(rateInput.value);
   state.settings.pitch = parseFloat(pitchInput.value);
   state.settings.voiceURI = voiceSelect.value;
+  if (sentenceVoiceSelect.value.startsWith('f5:')) {
+    state.settings.sentenceEngine = 'f5';
+    state.settings.f5VoiceId = sentenceVoiceSelect.value.slice(3);
+  } else {
+    state.settings.sentenceEngine = 'browser';
+  }
   state.settings.fontSize = fontSizeSelect.value;
   state.settings.contrast = highContrastInput.checked ? 'high' : 'normal';
   saveState();
@@ -669,7 +780,7 @@ document.getElementById('speakBtn').addEventListener('click', () => {
   const sentence = composeSentence(selected);
   if (!sentence) return;
   sentencePreviewEl.textContent = sentence;
-  speak(sentence);
+  speakSentence(sentence);
 });
 
 // ===================== 初始化 =====================
